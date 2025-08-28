@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 // Retrofit client setup
 object RetrofitClient {
 
-    private const val BASE_URL = "http://10.109.38.221:8080/"
+    private const val BASE_URL = "https://balanced-rightly-emu.ngrok-free.app/"
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY
