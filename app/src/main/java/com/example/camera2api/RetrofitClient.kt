@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 // Retrofit client setup
 object RetrofitClient {
 
-    private const val BASE_URL = "https://yolov11-api-135428057415.us-central1.run.app"
+    private const val BASE_URL = "http://10.109.38.221:8080/"
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY
@@ -31,9 +31,11 @@ object RetrofitClient {
     private val retrofit: Retrofit by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL)
-            .addConverterFactory(GsonConverterFactory.create())  // Convert JSON to Kotlin objects
+            .client(okHttpClient)
+            .addConverterFactory(GsonConverterFactory.create())
             .build()
     }
+
 
     val apiService: ApiService by lazy {
         retrofit.create(ApiService::class.java)

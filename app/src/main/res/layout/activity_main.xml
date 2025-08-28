@@ -1,49 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:gravity="center">
+    android:gravity="center"
+    android:background="#b4b4b4">
 
-    <!-- Camera Preview -->
     <TextureView
         android:id="@+id/textureView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
-
-    <org.opencv.android.JavaCameraView
-        android:id="@+id/cameraView"
-        android:layout_width="1px"
-        android:layout_height="1px"
-        android:layout_weight="0"
-        android:visibility="visible"/>
-
-    <!-- Captured Image Preview -->
-    <ImageView
-        android:id="@+id/imageView"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
         android:layout_weight="1"
-        android:scaleType="fitCenter"
-        android:contentDescription="Captured Image" />
+        android:keepScreenOn="true"/>
 
     <LinearLayout
-        style="?android:attr/buttonBarStyle"
+        android:id="@+id/buttonLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
+        android:orientation="horizontal"
         android:gravity="center"
-        android:orientation="horizontal">
+        android:layout_marginTop="16dp">
 
-        <!-- Capture Button -->
         <Button
             android:id="@+id/captureButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_margin="8dp"
-            android:text="Capture Image" />
+            android:text="Capture"
+            android:layout_margin="8dp"/>
 
+        <Switch
+            android:id="@+id/flashSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Flash"
+            android:layout_margin="8dp"/>
     </LinearLayout>
-
 </LinearLayout>

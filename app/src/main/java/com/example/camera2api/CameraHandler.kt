@@ -1,27 +1,27 @@
 package com.example.camera2api
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
 import android.media.ImageReader
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
-import android.widget.ImageView
 import androidx.annotation.RequiresPermission
 import androidx.core.app.ActivityCompat
+import android.content.pm.PackageManager
+import android.hardware.camera2.params.MeteringRectangle
 
 class CameraHandler(
     private val cameraManager: CameraManager,
     private val textureView: TextureView,
-    private val imageView: ImageView,
     private val onImageCaptured: (Bitmap) -> Unit
 ) {
 
@@ -29,12 +29,18 @@ class CameraHandler(
     private var captureSession: CameraCaptureSession? = null
     private lateinit var imageReader: ImageReader
     private lateinit var cameraId: String
+    private var sensorOrientation: Int = 0
+    private var lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK
+    var isFlashEnabled: Boolean = false
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val backgroundThread = HandlerThread("CameraBackground").apply { start() }
+    private val backgroundHandler = Handler(backgroundThread.looper)
+    private lateinit var mainHandler: Handler
 
     @RequiresPermission(Manifest.permission.CAMERA)
     fun setupCamera() {
-        Log.d("CameraHandler", "🔧 Setting up camera...")
+        mainHandler = Handler(textureView.context.mainLooper)
+
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             @RequiresPermission(Manifest.permission.CAMERA)
             override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -50,97 +56,85 @@ class CameraHandler(
     private fun openCamera() {
         try {
             cameraId = cameraManager.cameraIdList[0]
-            val cameraCharacteristics = cameraManager.getCameraCharacteristics(cameraId)
-            val streamConfigMap = cameraCharacteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val characteristics = cameraManager.getCameraCharacteristics(cameraId)
+            sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            lensFacing = characteristics.get(CameraCharacteristics.LENS_FACING) ?: CameraCharacteristics.LENS_FACING_BACK
+            val streamConfigMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val previewSize = streamConfigMap?.getOutputSizes(SurfaceTexture::class.java)?.get(0) ?: Size(640, 480)
 
-            if (ActivityCompat.checkSelfPermission(textureView.context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                Log.e("CameraHandler", "❌ Camera permission not granted")
-                return
-            }
+            if (ActivityCompat.checkSelfPermission(textureView.context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
 
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    Log.d("CameraHandler", "✅ Camera opened")
                     cameraDevice = camera
                     createCameraSession(previewSize)
                 }
-
-                override fun onDisconnected(camera: CameraDevice) {
-                    Log.w("CameraHandler", "⚠ Camera disconnected")
-                    camera.close()
-                }
-
-                override fun onError(camera: CameraDevice, error: Int) {
-                    Log.e("CameraHandler", "❌ Camera error: $error")
-                    camera.close()
-                }
-            }, mainHandler)
+                override fun onDisconnected(camera: CameraDevice) { camera.close() }
+                override fun onError(camera: CameraDevice, error: Int) { camera.close() }
+            }, backgroundHandler)
         } catch (e: Exception) {
-            Log.e("CameraHandler", "❌ Error opening camera: ${e.message}")
+            Log.e("CameraHandler", "Error opening camera: ${e.message}")
         }
     }
 
     private fun createCameraSession(previewSize: Size) {
-        val surfaceTexture = textureView.surfaceTexture
-        surfaceTexture?.setDefaultBufferSize(previewSize.width, previewSize.height)
+        val surfaceTexture = textureView.surfaceTexture ?: return
+        surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
         val previewSurface = Surface(surfaceTexture)
 
         imageReader = ImageReader.newInstance(previewSize.width, previewSize.height, ImageFormat.JPEG, 5)
         imageReader.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage()
             image?.let {
-                val bitmap = imageToBitmap(it)
+                var bitmap = imageToBitmap(it)
                 image.close()
-
-                mainHandler.post {
-                    Log.d("CameraHandler", "📸 Image captured and displayed")
-                    imageView.setImageBitmap(bitmap)
-                    onImageCaptured(bitmap)
-                }
+                bitmap = rotateBitmap(bitmap)
+                // post to main thread
+                mainHandler.post { onImageCaptured(bitmap) }
             }
-        }, mainHandler)
+        }, backgroundHandler)
 
-        cameraDevice?.createCaptureSession(
-            listOf(previewSurface, imageReader.surface),
+        cameraDevice?.createCaptureSession(listOf(previewSurface, imageReader.surface),
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
-                    Log.d("CameraHandler", "✅ Camera session configured")
                     captureSession = session
-                    val captureRequest = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    val request = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(previewSurface)
                     }
-                    session.setRepeatingRequest(captureRequest.build(), null, mainHandler)
+                    session.setRepeatingRequest(request.build(), null, backgroundHandler)
                 }
-
-                override fun onConfigureFailed(session: CameraCaptureSession) {
-                    Log.e("CameraHandler", "❌ Capture session configuration failed")
-                }
-            },
-            mainHandler
-        )
+                override fun onConfigureFailed(session: CameraCaptureSession) {}
+            }, backgroundHandler)
     }
 
-    fun captureImage() {
-        if (cameraDevice == null) {
-            Log.e("CameraHandler", "❌ Camera is not initialized")
-            return
-        }
 
-        try {
-            Log.d("CameraHandler", "📷 Capturing image...")
-            val captureRequest = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(imageReader.surface)
+    fun captureImage(onCaptured: (Bitmap) -> Unit) {
+        if (cameraDevice == null) return
+
+        val captureRequest = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(imageReader.surface)
+
+            if (isFlashEnabled) {
+                set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+            } else {
+                set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
             }
-
-            captureSession?.capture(captureRequest.build(), object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
-                    Log.d("CameraHandler", "✅ Image capture completed")
-                }
-            }, mainHandler)
-        } catch (e: Exception) {
-            Log.e("CameraHandler", "❌ Error capturing image: ${e.message}")
         }
+
+        // ล้าง buffer เก่า
+        while (imageReader.acquireNextImage() != null) {}
+
+        imageReader.setOnImageAvailableListener({ reader ->
+            val image = reader.acquireLatestImage()
+            image?.let {
+                var bitmap = imageToBitmap(it)
+                image.close()
+                bitmap = rotateBitmap(bitmap)
+                onCaptured(bitmap)
+            }
+        }, backgroundHandler)
+
+        captureSession?.capture(captureRequest.build(), null, backgroundHandler)
     }
 
     private fun imageToBitmap(image: android.media.Image): Bitmap {
@@ -148,5 +142,34 @@ class CameraHandler(
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
+    private fun rotateBitmap(bitmap: Bitmap): Bitmap {
+        val matrix = Matrix()
+        val rotation = if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT)
+            (360 - sensorOrientation) % 360 else sensorOrientation
+        matrix.postRotate(rotation.toFloat())
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    fun setFocusOnTouch(x: Float, y: Float) {
+        val cameraCharacteristics = cameraManager.getCameraCharacteristics(cameraId)
+        val sensorArraySize = cameraCharacteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+
+        val focusX = (x / textureView.width.toFloat() * sensorArraySize.width()).toInt()
+        val focusY = (y / textureView.height.toFloat() * sensorArraySize.height()).toInt()
+
+        val focusRegion = MeteringRectangle(focusX, focusY, 200, 200, MeteringRectangle.METERING_WEIGHT_MAX)
+
+        try {
+            val captureRequestBuilder = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            captureRequestBuilder.addTarget(Surface(textureView.surfaceTexture))
+            captureRequestBuilder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRegion))
+            captureRequestBuilder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            captureRequestBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+            captureSession?.capture(captureRequestBuilder.build(), null, backgroundHandler)
+        } catch (e: Exception) {
+            Log.e("CameraHandler", "Manual focus error: ${e.message}")
+        }
     }
 }

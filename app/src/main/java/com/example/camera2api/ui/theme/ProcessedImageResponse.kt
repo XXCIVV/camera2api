@@ -3,8 +3,8 @@ package com.example.camera2api.ui.theme
 data class ProcessedImageResponse(
     val status: String,
     val detection_data: DetectionData,
-    val firebase_storage_path: String,
-    val firebase_url: String
+    //val firebase_storage_path: String,
+    //val firebase_url: String
 )
 
 data class DetectionData(
