@@ -3,6 +3,7 @@ package com.example.camera2api
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.widget.ImageView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -17,6 +18,7 @@ import androidx.core.graphics.createBitmap
 class ResultActivity : AppCompatActivity() {
 
     private lateinit var imageView: ImageView
+    private lateinit var statusTextView: TextView
 
     @SuppressLint("ShowToast")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,6 +26,7 @@ class ResultActivity : AppCompatActivity() {
         setContentView(R.layout.activity_result)
 
         imageView = findViewById(R.id.resultImageView)
+        statusTextView = findViewById(R.id.statusTextView)
         OpenCVLoader.initDebug()
 
         val bitmap = ImageHolder.bitmap
@@ -39,11 +42,17 @@ class ResultActivity : AppCompatActivity() {
                     if (response.isSuccessful) {
                         val detectionResponse: ProcessedImageResponse? = response.body()
                         detectionResponse?.let {
-                            // ปรับ scale ให้ bounding box ตามขนาด TextureView
+                            // วาดกรอบวัตถุที่ตรวจจับได้
                             ImageUtils.drawDetections(matImage, it)
+
+                            // แปลง Mat -> Bitmap
                             val resultBitmap = createBitmap(matImage.cols(), matImage.rows())
                             Utils.matToBitmap(matImage, resultBitmap)
                             imageView.setImageBitmap(resultBitmap)
+
+                            // 🔍 วิเคราะห์ตำแหน่งยา
+                            val message = ImageUtils.analyzePillPosition(resultBitmap)
+                            statusTextView.text = message
                         }
                     } else {
                         Toast.makeText(
@@ -63,4 +72,5 @@ class ResultActivity : AppCompatActivity() {
             }
         }
     }
+
 }

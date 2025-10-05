@@ -1,115 +1,140 @@
 package com.example.camera2api
 
-import android.graphics.Bitmap
-import com.example.camera2api.ui.theme.ProcessedImageResponse // Import ถูกต้อง
-import java.io.ByteArrayOutputStream
-import okhttp3.MultipartBody
+import android.graphics.*
+import com.example.camera2api.ui.theme.ProcessedImageResponse
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.opencv.core.Core
 import org.opencv.core.Mat
-import org.opencv.core.Point
-import org.opencv.core.Scalar
+import org.opencv.core.MatOfPoint
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import org.opencv.android.Utils
+import org.opencv.core.Scalar
+import org.opencv.core.Point
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.random.Random
 
 object ImageUtils {
 
+    // 🔹 แปลง Bitmap → Multipart สำหรับส่ง API
     fun bitmapToMultipart(bitmap: Bitmap): MultipartBody.Part {
-        val byteArrayOutputStream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, byteArrayOutputStream)
-        val byteArray = byteArrayOutputStream.toByteArray()
-
-        val requestBody = byteArray.toRequestBody("image/jpeg".toMediaTypeOrNull())
-        return MultipartBody.Part.createFormData("file", "image.jpg", requestBody)
+        val stream = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+        val byteArray = stream.toByteArray()
+        val requestFile = byteArray.toRequestBody("image/jpeg".toMediaTypeOrNull())
+        return MultipartBody.Part.createFormData("file", "upload.jpg", requestFile)
     }
 
-    // ฟังก์ชัน drawDetections ที่แก้ไขแล้ว
-    fun drawDetections(image: Mat, detectionResponse: ProcessedImageResponse) {
-        // แก้ไข #1: เข้าถึง list of detections ผ่าน detection_data
-        detectionResponse.detection_data.detections.forEach { detection ->
-            // แก้ไข #2: ใช้ชื่อ property ที่ถูกต้องจากคลาส Detection
-            val bbox = detection.bbox // เป็น List<Float> [x1, y1, x2, y2]
-            val label = detection.`class` // ใช้ backticks เพราะ class เป็น keyword
-            val confidence = detection.confidence
+    // 🔹 วาดกรอบ + Label จาก YOLO detection
+    fun drawDetections(mat: Mat, processedImageResponse: ProcessedImageResponse) {
+        // สร้างสีประจำคลาส
+        val classColors = mutableMapOf<String, Scalar>()
 
-            // ตรวจสอบว่า bbox มีขนาดที่ถูกต้อง (อย่างน้อย 4 elements)
-            if (bbox.size < 4) {
-                // อาจจะ log error หรือข้าม detection นี้ไป
-                System.err.println("Invalid bbox size: ${bbox.size}")
-                return@forEach // ข้ามการวนลูปนี้
+        processedImageResponse.detection_data.detections.forEach { detection ->
+            val label = detection.`class`
+            val conf = detection.confidence
+            val bbox = detection.bbox
+
+            if (bbox.size == 4) {
+                // สีประจำคลาส (สุ่ม)
+                val color = classColors.getOrPut(label) {
+                    Scalar(
+                        Random.nextInt(80, 255).toDouble(),
+                        Random.nextInt(80, 255).toDouble(),
+                        Random.nextInt(80, 255).toDouble()
+                    )
+                }
+
+                val left = bbox[0].toDouble()
+                val top = bbox[1].toDouble()
+                val right = bbox[2].toDouble()
+                val bottom = bbox[3].toDouble()
+
+                // วาดกรอบ
+                Imgproc.rectangle(mat, Point(left, top), Point(right, bottom), color, 3)
+
+                // Label text
+                val labelText = "$label ${(conf * 100).toInt()}%"
+
+                // ขนาดข้อความ
+                val baseLine = IntArray(1)
+                val textSize = Imgproc.getTextSize(labelText, Imgproc.FONT_HERSHEY_SIMPLEX, 0.8, 2, baseLine)
+
+                // วาดพื้นหลังข้อความ
+                Imgproc.rectangle(
+                    mat,
+                    Point(left, top - textSize.height - 10),
+                    Point(left + textSize.width + 10, top),
+                    color,
+                    Imgproc.FILLED
+                )
+
+                // คำนวณสีข้อความให้ contrast
+                val brightness = 0.299 * color.`val`[2] + 0.587 * color.`val`[1] + 0.114 * color.`val`[0]
+                val textColor = if (brightness < 150) Scalar(255.0, 255.0, 255.0) else Scalar(0.0, 0.0, 0.0)
+
+                // วาดข้อความ
+                Imgproc.putText(
+                    mat,
+                    labelText,
+                    Point(left + 5, top - 5),
+                    Imgproc.FONT_HERSHEY_SIMPLEX,
+                    0.8,
+                    textColor,
+                    2
+                )
             }
-
-            // แก้ไข #3: คำนวณ x, y, width, height จาก bbox [x1, y1, x2, y2]
-            val x1 = bbox[0].toDouble()
-            val y1 = bbox[1].toDouble()
-            val x2 = bbox[2].toDouble()
-            val y2 = bbox[3].toDouble()
-
-            val x = x1
-            val y = y1
-            val width = x2 - x1
-            val height = y2 - y1
-
-            // ตรวจสอบว่า width และ height เป็นค่าบวก
-            if (width <= 0 || height <= 0) {
-                System.err.println("Invalid bbox dimensions: width=$width, height=$height")
-                return@forEach // ข้ามการวนลูปนี้
-            }
-
-
-            // 1. วาดกรอบ Bounding Box
-            val colorBox = Scalar(0.0, 255.0, 0.0, 255.0)
-            Imgproc.rectangle(
-                image,
-                Point(x, y),
-                Point(x + width, y + height), // ใช้ x, y, width, height ที่คำนวณใหม่
-                colorBox,
-                2
-            )
-
-            // 2. เตรียมข้อความและตั้งค่าการวาด
-            val text = "$label (${String.format("%.2f", confidence)})"
-            val fontFace = Imgproc.FONT_HERSHEY_SIMPLEX
-            val baseFontScale = 0.7
-            val imageWidthForScale = image.width().coerceAtLeast(1)
-            val fontScale = (imageWidthForScale / 800.0 * baseFontScale).coerceAtLeast(0.5)
-            val thicknessText = (imageWidthForScale / 400.0).coerceAtLeast(1.0).toInt().coerceAtLeast(1)
-            val textColor = Scalar(255.0, 255.0, 255.0, 255.0)
-
-            // 3. คำนวณขนาดของข้อความเพื่อสร้างพื้นหลัง
-            val baseline = IntArray(1)
-            val textSize: Size = Imgproc.getTextSize(text, fontFace, fontScale, thicknessText, baseline)
-
-            // 4. กำหนดตำแหน่งสำหรับพื้นหลังและข้อความ
-            val textPadding = 5.0
-            var textBgY = y - textSize.height - textPadding - baseline[0]
-            if (textBgY < textPadding) {
-                textBgY = y + height + textPadding
-            }
-            val textX = x
-            val textBaselineY = textBgY + textSize.height
-
-            // 5. วาดพื้นหลังสำหรับข้อความ
-            val backgroundColor = Scalar(0.0, 0.0, 0.0, 180.0)
-            Imgproc.rectangle(
-                image,
-                Point(textX, textBgY),
-                Point(textX + textSize.width + textPadding, textBgY + textSize.height + baseline[0] + textPadding),
-                backgroundColor,
-                Imgproc.FILLED
-            )
-
-            // 6. วาดข้อความทับบนพื้นหลัง
-            Imgproc.putText(
-                image,
-                text,
-                Point(textX + (textPadding / 2), textBaselineY),
-                fontFace,
-                fontScale,
-                textColor,
-                thicknessText,
-                Imgproc.LINE_AA
-            )
         }
+    }
+
+    // 🔹 วิเคราะห์ตำแหน่งยา
+    fun analyzePillPosition(bitmap: Bitmap): String {
+        val src = Mat()
+        Utils.bitmapToMat(bitmap, src)
+
+        val gray = Mat()
+        Imgproc.cvtColor(src, gray, Imgproc.COLOR_BGR2GRAY)
+        Imgproc.GaussianBlur(gray, gray, Size(5.0, 5.0), 0.0)
+
+        val thresh = Mat()
+        Imgproc.threshold(gray, thresh, 0.0, 255.0, Imgproc.THRESH_BINARY + Imgproc.THRESH_OTSU)
+
+        val contours = mutableListOf<MatOfPoint>()
+        val hierarchy = Mat()
+        Imgproc.findContours(thresh, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+
+        if (contours.isEmpty()) {
+            releaseMats(src, gray, thresh, hierarchy)
+            return "❌ ไม่พบวัตถุ โปรดวางยาให้ชัดเจนในภาพ"
+        }
+
+        val largestContour = contours.maxByOrNull { Imgproc.contourArea(it) } ?: contours[0]
+        val rect = Imgproc.boundingRect(largestContour)
+
+        val imageCenterX = src.cols() / 2.0
+        val imageCenterY = src.rows() / 2.0
+        val pillCenterX = rect.x + rect.width / 2.0
+        val pillCenterY = rect.y + rect.height / 2.0
+
+        val dx = abs(pillCenterX - imageCenterX)
+        val dy = abs(pillCenterY - imageCenterY)
+
+        val brightness = Core.mean(gray).`val`[0]
+        val msg = when {
+            brightness < 50 -> "💡 แสงน้อยเกินไป โปรดเพิ่มแสงสว่าง"
+            dx > src.cols() * 0.15 || dy > src.rows() * 0.15 -> "📏 โปรดวางยาให้อยู่กลางภาพ"
+            rect.width < src.cols() * 0.2 -> "🔍 วัตถุเล็กเกินไป โปรดเข้าใกล้ยาอีกหน่อย"
+            else -> "✅ ดีมาก! พร้อมสำหรับการถ่ายภาพ"
+        }
+
+        releaseMats(src, gray, thresh, hierarchy)
+        return msg
+    }
+
+    private fun releaseMats(vararg mats: Mat) {
+        for (m in mats) m.release()
     }
 }
